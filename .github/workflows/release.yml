@@ -70,6 +70,11 @@ jobs:
           releaseBody: 'See the assets below to download and install Grimoire.'
           releaseDraft: true
           prerelease: false
+          # latest.json gets one entry per installer, and an install reads its
+          # own. This only picks the generic windows-x86_64 entry, the fallback
+          # for a copy that can't tell how it was installed: use the NSIS
+          # setup.exe, the main Windows installer, not the default .msi.
+          updaterJsonPreferNsis: true
           args: --target ${{ matrix.target }}
 
   publish:

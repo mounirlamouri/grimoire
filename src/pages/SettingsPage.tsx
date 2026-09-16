@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { useAppUpdate } from "../hooks/useAppUpdate";
 import type { AutostartStatus } from "../types/addon";
 
 export function SettingsPage() {
@@ -17,6 +18,7 @@ export function SettingsPage() {
   const [startMinimized, setStartMinimized] = useState<boolean>(true);
   const [startupStatus, setStartupStatus] = useState<string>("");
   const [logsStatus, setLogsStatus] = useState<string>("");
+  const { status: updateStatus, runCheck, install, restart } = useAppUpdate();
   const autostartEnabled = autostartStatus === "enabled";
 
   useEffect(() => {
@@ -147,6 +149,33 @@ export function SettingsPage() {
       setStartupStatus(`Error: ${err}`);
     }
   };
+
+  // The check lives in useAppUpdate, which logs every failure. This one was
+  // asked for, so the reason also goes on screen rather than only to the log.
+  // Once an update is installed the only step left is restarting: the running
+  // version is still the old one, so another check would offer it again.
+  const checkDisabled =
+    updateStatus.kind === "checking" ||
+    updateStatus.kind === "downloading" ||
+    updateStatus.kind === "ready";
+  const updateMessage = (() => {
+    switch (updateStatus.kind) {
+      case "idle":
+        return "";
+      case "checking":
+        return "Checking...";
+      case "up-to-date":
+        return "Grimoire is up to date";
+      case "available":
+        return `Version ${updateStatus.update.version} is available`;
+      case "downloading":
+        return `Downloading... ${updateStatus.percent}%`;
+      case "ready":
+        return "Update installed. Restart to apply.";
+      case "error":
+        return `Error: ${updateStatus.message}`;
+    }
+  })();
 
   const handleOpenLogsFolder = async () => {
     setLogsStatus("");
@@ -302,6 +331,50 @@ export function SettingsPage() {
               <span className="text-sm text-[var(--text-secondary)]">days without an update</span>
             </div>
           </div>
+        </div>
+      </div>
+
+      <div className="rounded-lg bg-[var(--bg-card)] p-4">
+        <div className="flex items-center justify-between">
+          <label className="block text-sm font-medium text-[var(--text-secondary)]">
+            App Updates
+          </label>
+          {updateMessage && (
+            <span
+              className={`text-xs ${updateStatus.kind === "error" ? "text-red-400" : "text-[var(--teal)]"}`}
+            >
+              {updateMessage}
+            </span>
+          )}
+        </div>
+        <p className="mt-1 text-xs text-[var(--text-secondary)]">
+          Grimoire checks for a new version of itself when it starts, and shows a banner when one is
+          available. Check here if you want to know why a check isn't finding anything.
+        </p>
+        <div className="mt-3 flex gap-2">
+          <button
+            onClick={() => runCheck()}
+            disabled={checkDisabled}
+            className="rounded bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white transition hover:brightness-110 disabled:opacity-40"
+          >
+            Check for updates
+          </button>
+          {updateStatus.kind === "available" && (
+            <button
+              onClick={() => install(updateStatus.update)}
+              className="rounded bg-[var(--teal)] px-4 py-2 text-sm font-medium text-white transition hover:brightness-110"
+            >
+              Download &amp; Install
+            </button>
+          )}
+          {updateStatus.kind === "ready" && (
+            <button
+              onClick={restart}
+              className="rounded bg-[var(--teal)] px-4 py-2 text-sm font-medium text-white transition hover:brightness-110"
+            >
+              Restart Now
+            </button>
+          )}
         </div>
       </div>
 

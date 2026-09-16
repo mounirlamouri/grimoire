@@ -1,13 +1,18 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 import { SettingsPage } from "./SettingsPage";
+import { AppUpdateProvider } from "../hooks/useAppUpdate";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
+vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn() }));
+vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: vi.fn(() => Promise.resolve()) }));
 
 import { invoke } from "@tauri-apps/api/core";
+import { check } from "@tauri-apps/plugin-updater";
 
 const mockInvoke = invoke as ReturnType<typeof vi.fn>;
+const mockCheck = check as ReturnType<typeof vi.fn>;
 
 afterEach(() => {
   cleanup();
@@ -46,7 +51,11 @@ function mockBackend(overrides: Backend = {}): Backend {
 }
 
 async function renderSettings() {
-  render(<SettingsPage />);
+  render(
+    <AppUpdateProvider>
+      <SettingsPage />
+    </AppUpdateProvider>
+  );
   // All mocked getters resolve together; wait for one to know they have.
   await screen.findByText("Path detected");
   return {
@@ -207,5 +216,59 @@ describe("SettingsPage logs", () => {
     await waitFor(() =>
       expect(screen.queryByText("Error: Failed to open logs folder")).toBeNull()
     );
+  });
+});
+
+describe("SettingsPage app updates", () => {
+  it("reports why a check failed, unlike the silent check on startup", async () => {
+    mockBackend();
+    mockCheck.mockRejectedValue(
+      new Error("update endpoint did not respond with a successful status code")
+    );
+    await renderSettings();
+
+    fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
+
+    expect(
+      await screen.findByText(/Error:.*update endpoint did not respond/)
+    ).toBeInTheDocument();
+  });
+
+  it("says so when there is no new version", async () => {
+    mockBackend();
+    mockCheck.mockResolvedValue(null);
+    await renderSettings();
+
+    fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
+
+    expect(await screen.findByText("Grimoire is up to date")).toBeInTheDocument();
+  });
+
+  it("offers to install the version it found", async () => {
+    mockBackend();
+    mockCheck.mockResolvedValue({ version: "1.2.3", downloadAndInstall: vi.fn() });
+    await renderSettings();
+
+    fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
+
+    expect(await screen.findByText("Version 1.2.3 is available")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download & Install" })).toBeInTheDocument();
+  });
+
+  // The old version keeps running until the restart, so another check would
+  // find the same update and replace "Restart Now" with "Download & Install".
+  it("only offers a restart once the update is installed", async () => {
+    mockBackend();
+    mockCheck.mockResolvedValue({
+      version: "1.2.3",
+      downloadAndInstall: vi.fn(() => Promise.resolve()),
+    });
+    await renderSettings();
+
+    fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Download & Install" }));
+
+    expect(await screen.findByRole("button", { name: "Restart Now" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check for updates" })).toBeDisabled();
   });
 });

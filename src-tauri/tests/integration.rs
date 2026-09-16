@@ -704,3 +704,53 @@ fn test_already_installed_shows_addon_name() {
     let name = db::lookup_catalog_name_by_uid(&conn, "999").unwrap();
     assert_eq!(name, None);
 }
+
+// ── Test 14: The updater is configured to actually ship ────────────
+
+/// The in-app updater needs three things in `tauri.conf.json`, and losing any
+/// one of them fails silently: the app just never finds an update. Releases up
+/// to v0.3.0 shipped without `createUpdaterArtifacts`, so the bundler produced
+/// no `.sig` files and no `latest.json`, and every check 404'd.
+#[test]
+fn test_updater_is_configured_to_produce_artifacts() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json");
+    let config: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+
+    assert_eq!(
+        config["bundle"]["createUpdaterArtifacts"],
+        serde_json::Value::Bool(true),
+        "bundle.createUpdaterArtifacts must be true, or the release has no .sig files \
+         and no latest.json for the updater to read"
+    );
+
+    // Pinned, not merely present. Regenerating the keypair or editing the
+    // endpoint is silent at build time and leaves every installed copy unable
+    // to update -- the pubkey is compiled into the app that is already out
+    // there, so it can never be corrected retroactively. If either genuinely
+    // has to change, change it here deliberately.
+    const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdEQUExRDM5NUIyMTcyMDgKUldRSWNpRmJPUjJxZlRhU09HeTM4d1FIS3dZbTNJSElxd0FMaUtuTW9PYi91bFFNejY4cDN2bXUK";
+    const ENDPOINT: &str =
+        "https://github.com/mounirlamouri/grimoire/releases/latest/download/latest.json";
+
+    let updater = &config["plugins"]["updater"];
+    assert_eq!(
+        updater["pubkey"].as_str(),
+        Some(PUBKEY),
+        "plugins.updater.pubkey must keep matching the private key in the \
+         TAURI_SIGNING_PRIVATE_KEY secret, or installed copies reject the update"
+    );
+
+    let endpoints: Vec<Option<&str>> = updater["endpoints"]
+        .as_array()
+        .expect("plugins.updater.endpoints must be an array")
+        .iter()
+        .map(|value| value.as_str())
+        .collect();
+    assert_eq!(
+        endpoints,
+        vec![Some(ENDPOINT)],
+        "installed copies poll the endpoint they shipped with, so changing it \
+         strands them on the old URL"
+    );
+}

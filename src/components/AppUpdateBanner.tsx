@@ -1,88 +1,40 @@
-import { useState, useEffect, useCallback } from "react";
-import { check, type Update } from "@tauri-apps/plugin-updater";
-import { relaunch } from "@tauri-apps/plugin-process";
+import { useState, useEffect } from "react";
+import { useAppUpdate } from "../hooks/useAppUpdate";
 
-type Status =
-  | { kind: "checking" }
-  | { kind: "available"; update: Update }
-  | { kind: "downloading"; percent: number }
-  | { kind: "ready" }
-  | { kind: "error"; message: string };
-
+/**
+ * Checks for a new Grimoire release on startup and offers to install it.
+ *
+ * The check is silent: only an update actually being available (or a download
+ * the user started going wrong) puts anything on screen. A check that fails is
+ * logged by `useAppUpdate`; Settings has a "Check for updates" button that
+ * reports the reason on demand.
+ *
+ * Dev builds skip the check — they are run from the build tree, not installed,
+ * so there is nothing for the updater to replace.
+ */
 export function AppUpdateBanner() {
-  const [status, setStatus] = useState<Status | null>(null);
+  const { status, runCheck, install, restart } = useAppUpdate();
   const [dismissed, setDismissed] = useState(false);
-
-  const checkForUpdate = useCallback(async () => {
-    try {
-      setStatus({ kind: "checking" });
-      const update = await check();
-      if (update) {
-        setStatus({ kind: "available", update });
-      } else {
-        setStatus(null);
-      }
-    } catch {
-      setStatus(null);
-    }
-  }, []);
 
   useEffect(() => {
     if (import.meta.env.DEV) return;
+    runCheck({ silent: true });
+  }, [runCheck]);
 
-    let cancelled = false;
-    (async () => {
-      await checkForUpdate();
-      if (cancelled) setStatus(null);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [checkForUpdate]);
-
-  const handleInstall = async () => {
-    if (status?.kind !== "available") return;
-    const { update } = status;
-    try {
-      setStatus({ kind: "downloading", percent: 0 });
-      let totalLength = 0;
-      let downloaded = 0;
-      let lastPercent = 0;
-      await update.downloadAndInstall((event) => {
-        if (event.event === "Started" && event.data.contentLength) {
-          totalLength = event.data.contentLength;
-        } else if (event.event === "Progress") {
-          downloaded += event.data.chunkLength;
-          if (totalLength > 0) {
-            const percent = Math.round((downloaded / totalLength) * 100);
-            if (percent !== lastPercent) {
-              lastPercent = percent;
-              setStatus({ kind: "downloading", percent });
-            }
-          }
-        }
-      });
-      setStatus({ kind: "ready" });
-    } catch (err) {
-      setStatus({ kind: "error", message: String(err) });
-    }
-  };
-
-  const handleRestart = async () => {
-    try {
-      await relaunch();
-    } catch (err) {
-      setStatus({ kind: "error", message: String(err) });
-    }
+  const handleInstall = () => {
+    if (status.kind !== "available") return;
+    install(status.update);
   };
 
   const handleRetry = () => {
     setDismissed(false);
-    checkForUpdate();
+    runCheck();
   };
 
-  if (!status || dismissed) return null;
-  if (status.kind === "checking") return null;
+  if (dismissed) return null;
+  if (status.kind === "idle" || status.kind === "checking" || status.kind === "up-to-date") {
+    return null;
+  }
 
   const showDismiss = status.kind !== "downloading";
 
@@ -122,7 +74,7 @@ export function AppUpdateBanner() {
             Update installed. Restart to apply.
           </span>
           <button
-            onClick={handleRestart}
+            onClick={restart}
             className="rounded bg-[var(--teal)] px-3 py-1 text-xs font-medium text-white transition hover:brightness-110"
           >
             Restart Now
