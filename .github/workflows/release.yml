@@ -12,6 +12,10 @@ jobs:
   build:
     strategy:
       fail-fast: false
+      # Both jobs merge their platform entry into one shared latest.json asset
+      # (read, merge, delete, re-upload). Run them in sequence so an unlucky
+      # interleave cannot drop a platform from the manifest.
+      max-parallel: 1
       matrix:
         include:
           - platform: windows-latest
@@ -84,7 +88,45 @@ jobs:
       contents: write
 
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Releases up to v0.3.0 published no latest.json at all and nothing
+      # noticed: the app simply never found an update. Check the draft before
+      # anything goes live, so a broken build is never published.
+      - name: Verify updater manifest on the draft
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download ${{ github.ref_name }} --pattern latest.json --dir draft-assets --repo ${{ github.repository }}
+          node scripts/verify-updater-manifest.mjs draft-assets/latest.json ${{ github.ref_name }}
+
       - name: Publish release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release edit ${{ github.ref_name }} --draft=false --repo ${{ github.repository }}
+        # --latest is explicit: /releases/latest/download/ resolves against
+        # whatever GitHub considers latest, which need not be this tag.
+        run: gh release edit ${{ github.ref_name }} --draft=false --latest --repo ${{ github.repository }}
+
+      # The app polls /releases/latest/download/latest.json, which only
+      # resolves once the release is published. Confirm the URL it actually
+      # uses, not just that the asset exists.
+      - name: Verify the published updater endpoint
+        run: |
+          node scripts/verify-updater-manifest.mjs \
+            "https://github.com/${{ github.repository }}/releases/latest/download/latest.json" \
+            ${{ github.ref_name }}
+
+      # The draft check above validates the same bytes, so reaching here with a
+      # bad manifest is rare. It is still the only step that can fail after the
+      # release is public, so put it back in draft rather than leave a release
+      # the updater cannot use.
+      - name: Re-draft the release if the published endpoint is bad
+        if: failure()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit ${{ github.ref_name }} --draft=true --repo ${{ github.repository }}
