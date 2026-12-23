@@ -1,5 +1,9 @@
 import { useState, useEffect } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { useAppUpdate } from "../hooks/useAppUpdate";
+
+/** Where to get a new version by hand when the in-app update fails. */
+const RELEASES_URL = "https://github.com/mounirlamouri/grimoire/releases/latest";
 
 /**
  * Checks for a new Grimoire release on startup and offers to install it.
@@ -92,6 +96,12 @@ export function AppUpdateBanner() {
             className="rounded bg-[var(--teal)] px-3 py-1 text-xs font-medium text-white transition hover:brightness-110"
           >
             Retry
+          </button>
+          <button
+            onClick={() => openUrl(RELEASES_URL).catch(() => {})}
+            className="whitespace-nowrap text-xs text-[var(--teal)] underline hover:brightness-110"
+          >
+            Download manually
           </button>
         </>
       )}

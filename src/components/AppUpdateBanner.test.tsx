@@ -6,12 +6,15 @@ import { AppUpdateProvider } from "../hooks/useAppUpdate";
 
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn() }));
 vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: vi.fn(() => Promise.resolve()) }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
+import { openUrl } from "@tauri-apps/plugin-opener";
 
 const mockCheck = check as ReturnType<typeof vi.fn>;
 const mockRelaunch = relaunch as ReturnType<typeof vi.fn>;
+const mockOpenUrl = openUrl as ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   // The banner skips its startup check in dev builds, and vitest runs as one.
@@ -144,5 +147,23 @@ describe("AppUpdateBanner download", () => {
     mockCheck.mockRejectedValue(new Error("still offline"));
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText(/Update failed:.*still offline/)).toBeInTheDocument();
+  });
+
+  it("links to the releases page only when the update fails", async () => {
+    mockOpenUrl.mockResolvedValue(undefined);
+    const update = makeUpdate({
+      downloadAndInstall: vi.fn(() => Promise.reject(new Error("Failed to install package"))),
+    } as Partial<Update>);
+    mockCheck.mockResolvedValue(update);
+    renderBanner();
+
+    const install = await screen.findByRole("button", { name: "Download & Install" });
+    expect(screen.queryByRole("button", { name: "Download manually" })).toBeNull();
+    fireEvent.click(install);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Download manually" }));
+    expect(mockOpenUrl).toHaveBeenCalledWith(
+      "https://github.com/mounirlamouri/grimoire/releases/latest"
+    );
   });
 });
